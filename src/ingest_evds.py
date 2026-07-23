@@ -17,6 +17,40 @@ def _ddmmyyyy(d: date) -> str:
     return d.strftime("%d-%m-%Y")
 
 
+def _col_key(c) -> str:
+    return str(c).strip().upper().replace(".", "_").replace("-", "_")
+
+
+def _pick_date_col(df: pd.DataFrame) -> str:
+    """Tarih kolonunu ADIYLA bulur (kolon sırasına güvenilmez)."""
+    for c in df.columns:
+        if _col_key(c) in ("TARIH", "TARİH", "DATE"):
+            return c
+    raise SystemExit(f"EVDS dönüşünde tarih kolonu bulunamadı; gelen kolonlar: {list(df.columns)}")
+
+
+def _pick_series_col(df: pd.DataFrame, series_code: str) -> str:
+    """Seri kolonunu ADIYLA bulur: EVDS 'TP.DK.USD.A' kodunu 'TP_DK_USD_A'
+    olarak döndürür; UNIXTIME gibi ek kolonlar da gelebilir. Pozisyonel
+    yeniden adlandırma bu yüzden kırılgandı (yanlış kolon sessizce kur sanılırdı)."""
+    want = _col_key(series_code)
+    for c in df.columns:
+        if _col_key(c) == want:
+            return c
+    raise SystemExit(f"EVDS dönüşünde '{series_code}' serisi bulunamadı; "
+                     f"gelen kolonlar: {list(df.columns)}")
+
+
+def _tidy(raw: pd.DataFrame, series_code: str, value_name: str) -> pd.DataFrame:
+    """EVDS ham dönüşünü [date, <value_name>] tablosuna indirger (ada göre seçim)."""
+    dcol, scol = _pick_date_col(raw), _pick_series_col(raw, series_code)
+    out = pd.DataFrame({
+        "date": pd.to_datetime(raw[dcol], dayfirst=True, errors="coerce").dt.date,
+        value_name: pd.to_numeric(raw[scol], errors="coerce"),
+    })
+    return out.dropna(subset=["date", value_name])
+
+
 def ingest_fx_cpi(con, cfg, start: date | None = None) -> None:
     from evds import evdsAPI  # geç import: anahtar yoksa modül yine yüklenebilsin
 
@@ -31,19 +65,13 @@ def ingest_fx_cpi(con, cfg, start: date | None = None) -> None:
     start = start or (end - timedelta(days=int(cfg["ingest"]["lookback_years"] * 365.25) + 400))
 
     # --- USD/TRY (günlük) ---
-    fx = api.get_data([cfg["evds"]["usdtry_series"]], startdate=_ddmmyyyy(start), enddate=_ddmmyyyy(end))
-    fx.columns = ["date_raw", "usdtry"]
-    fx["date"] = pd.to_datetime(fx["date_raw"], dayfirst=True).dt.date
-    fx["usdtry"] = pd.to_numeric(fx["usdtry"], errors="coerce")
-    fx = fx.dropna(subset=["usdtry"])[["date", "usdtry"]]
+    raw = api.get_data([cfg["evds"]["usdtry_series"]], startdate=_ddmmyyyy(start), enddate=_ddmmyyyy(end))
+    fx = _tidy(raw, cfg["evds"]["usdtry_series"], "usdtry")
     n = upsert_df(con, "fx", fx, ["date"])
     print(f"[evds] USD/TRY: {n} satır.")
 
     # --- TÜFE (aylık) ---
-    cpi = api.get_data([cfg["evds"]["cpi_series"]], startdate=_ddmmyyyy(start), enddate=_ddmmyyyy(end))
-    cpi.columns = ["date_raw", "tufe"]
-    cpi["date"] = pd.to_datetime(cpi["date_raw"], dayfirst=True, errors="coerce").dt.date
-    cpi["tufe"] = pd.to_numeric(cpi["tufe"], errors="coerce")
-    cpi = cpi.dropna(subset=["date", "tufe"])[["date", "tufe"]]
+    raw = api.get_data([cfg["evds"]["cpi_series"]], startdate=_ddmmyyyy(start), enddate=_ddmmyyyy(end))
+    cpi = _tidy(raw, cfg["evds"]["cpi_series"], "tufe")
     n = upsert_df(con, "cpi", cpi, ["date"])
     print(f"[evds] TÜFE: {n} satır.")
