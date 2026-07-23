@@ -35,21 +35,25 @@ def ingest_info(con, cfg, start: date | None = None, end: date | None = None) ->
     """Tüm evrenin günlük fiyat/AUM verisini çeker (kind bazında, aralıkla)."""
     crawler = Crawler()
     end = end or date.today()
-    start = start or (end - timedelta(days=int(cfg["ingest"]["lookback_years"] * 365.25)))
+    default_start = start or (end - timedelta(days=int(cfg["ingest"]["lookback_years"] * 365.25)))
     sleep = float(cfg["ingest"].get("request_sleep_sec", 1.0))
 
-    # Kaldığı yerden devam: DB'deki son tarihten sonrasını çek
-    last = con.execute("SELECT max(date) FROM funds_info").fetchone()[0]
-    if last is not None and last >= start:
-        start = last + timedelta(days=1)
-    if start > end:
-        print(f"[info] Güncel — çekilecek yeni gün yok (son: {last}).")
-        return
-
     for kind in cfg["ingest"]["fund_kinds"]:
-        print(f"[info] {kind}: {start} → {end} çekiliyor...")
+        # Kaldığı yerden devam — kind BAZINDA: global max(date) kullanılsaydı,
+        # YAT bitmiş ama BYF yarıda kalmışken BYF'nin eksik geçmişi atlanırdı.
+        last = con.execute(
+            "SELECT max(date) FROM funds_info WHERE kind = ?", [kind]
+        ).fetchone()[0]
+        k_start = default_start
+        if last is not None and last >= k_start:
+            k_start = last + timedelta(days=1)
+        if k_start > end:
+            print(f"[info] {kind}: güncel — çekilecek yeni gün yok (son: {last}).")
+            continue
+
+        print(f"[info] {kind}: {k_start} → {end} çekiliyor...")
         # 90 günlük dış parçalara bölerek her parçayı hemen DB'ye yaz (dayanıklılık)
-        cur = start
+        cur = k_start
         while cur <= end:
             chunk_end = min(cur + timedelta(days=89), end)
             try:
