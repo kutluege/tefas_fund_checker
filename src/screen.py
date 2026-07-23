@@ -12,6 +12,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from .classify import match_norm
+
 
 def _minmax(s: pd.Series) -> pd.Series:
     s = s.astype(float)
@@ -22,8 +24,16 @@ def _minmax(s: pd.Series) -> pd.Series:
 
 
 def _blacklisted(founder: str, blacklist: list[str]) -> bool:
-    f = founder or ""
-    return any(b.split()[0] in f for b in blacklist)  # "TERA PORTFÖY" → "TERA" kök eşleşmesi
+    """Kurucu, listedeki bir girdinin kök kelimesiyle TAM KELİME eşleşiyor mu?
+
+    Substring eşleşmesi yanlış pozitif üretiyordu: "HEDEF" kökü "HEDEFİM
+    PORTFÖY"ü karalıyor, "AK" kökü "OYAK PORTFÖY"e bonus veriyordu; ayrıca
+    İ/I yazım farkı ("İNVEO" vs config "INVEO") kara listeyi deliyordu.
+    match_norm iki tarafı da aynı forma getirir, kök tam kelime aranır.
+    """
+    tokens = set(match_norm(founder).split())
+    roots = (match_norm(b).split() for b in blacklist)
+    return any(r and r[0] in tokens for r in roots)
 
 
 def _score(df: pd.DataFrame, w: dict) -> pd.Series:

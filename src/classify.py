@@ -29,6 +29,16 @@ def _norm(s: str) -> str:
     return s
 
 
+def match_norm(s: str) -> str:
+    """Liste eşleştirmesi için normalizasyon: _norm + İ→I birleştirmesi.
+
+    TEFAS unvanları ile config listeleri arasında İ/I yazımı tutarsız
+    olabilir ("INVEO" vs "İNVEO"); kara liste/bonus eşleşmesi bu yazım
+    farkına duyarlı olmamalıdır.
+    """
+    return _norm(s).replace("İ", "I")
+
+
 def extract_founder(fund_name: str) -> str:
     """Unvanın başındaki 'X PORTFÖY' kalıbından kurucu PYŞ'yi çıkarır."""
     n = _norm(fund_name)
