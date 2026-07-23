@@ -86,8 +86,13 @@ def ingest_breakdown(con, cfg, start: date | None = None, end: date | None = Non
     sleep = float(cfg["ingest"].get("request_sleep_sec", 1.0))
 
     have = {r[0] for r in con.execute("SELECT DISTINCT date FROM funds_breakdown").fetchall()}
-    targets = [d for d in _month_ends(start, end) if d not in have]
-    # Ay sonu hafta sonuna denk gelirse API boş dönebilir → bir önceki 3 iş gününü dene
+    # Hafta sonuna denk gelen ay sonu, DB'ye fiilen çekilebilen İŞ GÜNÜ tarihiyle
+    # yazılır (ör. Pazar 31'i yerine Cuma 29'u). "Yapıldı" kontrolü bu yüzden ay
+    # sonunun kendisiyle değil, denenen gün aralığıyla ([t-3, t]) yapılmalı —
+    # yoksa hafta sonuna denk gelen aylar her çalıştırmada yeniden çekilir.
+    targets = [t for t in _month_ends(start, end)
+               if not any((t - timedelta(days=back)) in have for back in range(0, 4))]
+    # Ay sonu hafta sonuna denk gelirse API boş dönebilir → bir önceki 3 günü dene
     for t in targets:
         got = False
         for back in range(0, 4):
@@ -95,6 +100,7 @@ def ingest_breakdown(con, cfg, start: date | None = None, end: date | None = Non
             try:
                 for kind in cfg["ingest"]["fund_kinds"]:
                     df = crawler.fetch(day, columns="breakdown", kind=kind)
+                    time.sleep(sleep)  # nezaket: her istekten sonra (başarılıda da)
                     if len(df):
                         got = True
                         keep = df[["fund_code", "date"]].copy()
@@ -108,13 +114,12 @@ def ingest_breakdown(con, cfg, start: date | None = None, end: date | None = Non
                             keep[c] = pd.to_numeric(df.get(c), errors="coerce")
                         keep["pulled_at"] = datetime.now()
                         upsert_df(con, "funds_breakdown", keep, ["fund_code", "date"])
-                if got:
-                    print(f"[breakdown] {day}: yazıldı.")
-                    break
             except Exception as e:  # noqa: BLE001
                 print(f"[breakdown][HATA] {day}: {e}")
                 return
-            time.sleep(sleep)
+            if got:
+                print(f"[breakdown] {day}: yazıldı.")
+                break
 
 
 def snapshot_universe(con) -> None:

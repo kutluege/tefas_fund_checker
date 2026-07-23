@@ -110,6 +110,41 @@ def test_info_guncel_kind_atlanir(cfg, monkeypatch):
     con.close()
 
 
+def test_breakdown_hafta_sonu_geri_gider(cfg, monkeypatch):
+    """Ay sonu Pazar'a denk gelince (31.05.2026) geriye iş günü denenmeli."""
+    con = db.connect(cfg["db_path"])
+    # 30-31 Mayıs 2026 hafta sonu: API boş döner, Cuma 29'unda veri var
+    fake = FakeCrawler(empty_days={date(2026, 5, 31), date(2026, 5, 30)})
+    monkeypatch.setattr(it, "Crawler", lambda: fake)
+    it.ingest_breakdown(con, cfg, start=date(2026, 5, 1), end=date(2026, 5, 31))
+
+    tried = [c["start"] for c in fake.calls if c["kind"] == "YAT"]
+    assert tried == [date(2026, 5, 31), date(2026, 5, 30), date(2026, 5, 29)], \
+        "sırayla ay sonu → bir önceki günler denenmeli, veri bulununca durmalı"
+    rows = con.execute("SELECT DISTINCT date FROM funds_breakdown").fetchall()
+    assert [r[0] for r in rows] == [date(2026, 5, 29)], "veri iş günü tarihiyle yazılmalı"
+    con.close()
+
+
+def test_breakdown_hafta_sonu_ayini_yeniden_cekmez(cfg, monkeypatch):
+    """Hafta sonuna denk gelen ay tamamlandıysa ikinci çalıştırma istek atmamalı.
+
+    Eski kodda 'yapıldı' kontrolü ay sonunun kendisine bakıyordu; veri Cuma
+    tarihiyle yazıldığından hafta sonu ay sonları her seferinde yeniden çekiliyordu.
+    """
+    con = db.connect(cfg["db_path"])
+    fake1 = FakeCrawler(empty_days={date(2026, 5, 31), date(2026, 5, 30)})
+    monkeypatch.setattr(it, "Crawler", lambda: fake1)
+    it.ingest_breakdown(con, cfg, start=date(2026, 5, 1), end=date(2026, 5, 31))
+    assert fake1.calls, "ilk çalıştırma veri çekmeli"
+
+    fake2 = FakeCrawler(empty_days={date(2026, 5, 31), date(2026, 5, 30)})
+    monkeypatch.setattr(it, "Crawler", lambda: fake2)
+    it.ingest_breakdown(con, cfg, start=date(2026, 5, 1), end=date(2026, 5, 31))
+    assert fake2.calls == [], "tamamlanmış ay için yeniden istek atılmamalı"
+    con.close()
+
+
 def test_info_parca_parca_yazar(cfg, monkeypatch):
     """90 günlük parçalar ayrı ayrı DB'ye yazılmalı (#19 dayanıklılık)."""
     con = db.connect(cfg["db_path"])
