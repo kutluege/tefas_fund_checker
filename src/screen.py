@@ -1,0 +1,98 @@
+"""Çekirdek (core) ve uydu (satellite) tarama filtreleri + skorlama.
+
+Felsefe:
+- Hard filtreler config.yaml'da DONDURULMUŞTUR; kod getirilere bakarak eşik
+  değiştirmez (data snooping önlemi).
+- Kara liste HARD EXCLUSION'dır; skor ne olursa olsun eler.
+- Outlier/akım bayrakları ELEMEZ → "manuel inceleme kuyruğu" sütununa yazar.
+- Her aşamada kaç fonun elendiği huni tablosuna kaydedilir (şeffaflık).
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+
+def _minmax(s: pd.Series) -> pd.Series:
+    s = s.astype(float)
+    lo, hi = s.min(), s.max()
+    if pd.isna(lo) or hi == lo:
+        return pd.Series(0.5, index=s.index)
+    return (s - lo) / (hi - lo)
+
+
+def _blacklisted(founder: str, blacklist: list[str]) -> bool:
+    f = founder or ""
+    return any(b.split()[0] in f for b in blacklist)  # "TERA PORTFÖY" → "TERA" kök eşleşmesi
+
+
+def _score(df: pd.DataFrame, w: dict) -> pd.Series:
+    risk_adj = _minmax(df["sortino_usd"].clip(-2, 5))
+    consistency = 0.5 * _minmax(df["r12_pct_positive"]) + 0.5 * _minmax(df["r12_p10_usd"])
+    excess = _minmax(df["excess_vs_class"].clip(-0.5, 0.5))
+    drawdown = _minmax(df["max_dd_usd"])  # daha az negatif → daha yüksek
+    liquidity = 0.7 * _minmax(np.log10(df["aum_try"].clip(lower=1))) + \
+                0.3 * _minmax(np.log10(df["investor_count"].clip(lower=1)))
+    return (
+        w["risk_adjusted"] * risk_adj
+        + w["consistency"] * consistency
+        + w["excess_vs_class"] * excess
+        + w["drawdown"] * drawdown
+        + w["liquidity"] * liquidity
+    ).round(4)
+
+
+def run_screens(metrics: pd.DataFrame, cfg) -> dict:
+    funnel = []
+    bl = cfg.get("blacklist_founders", [])
+    wl = cfg.get("watchlist_founders", [])
+    m = metrics.copy()
+    m["blacklisted"] = m["founder"].apply(lambda f: _blacklisted(f, bl))
+    m["watchlisted"] = m["founder"].apply(lambda f: _blacklisted(f, wl))
+
+    results = {}
+    for side in ("core", "satellite"):
+        c = cfg[side]
+        df = m.copy()
+        funnel.append((side, "evren", len(df)))
+
+        df = df[df["fund_class"].isin(c["allowed_classes"])]
+        funnel.append((side, "sınıf filtresi", len(df)))
+
+        df = df[~df["blacklisted"]]
+        funnel.append((side, "kara liste", len(df)))
+
+        df = df[df["age_years"] >= float(c["min_age_years"])]
+        funnel.append((side, f"yaş ≥ {c['min_age_years']}", len(df)))
+
+        min_aum = float(c["min_aum_try"])
+        df = df[df["aum_try"] >= min_aum]
+        funnel.append((side, f"AUM ≥ {min_aum:.0e}", len(df)))
+
+        df = df[df["n_windows"] >= int(cfg["metrics"]["min_window_count"])]
+        funnel.append((side, "yeterli pencere", len(df)))
+
+        if side == "core":
+            df = df[df["max_dd_usd"] >= float(c["max_drawdown_usd"])]
+            funnel.append((side, f"maksDD ≥ {c['max_drawdown_usd']}", len(df)))
+            df = df[df["r12_pct_positive"] >= float(c["min_pct_positive_12m"])]
+            funnel.append((side, "pozitif pencere oranı", len(df)))
+            pref = c.get("preferred_founders", [])
+            df["preferred_founder"] = df["founder"].apply(lambda f: _blacklisted(f, pref))
+
+        # Bayraklar (uydu odaklı ama her iki tarafta raporlanır)
+        z_th = float(cfg["satellite"]["outlier_zscore_flag"])
+        a_th = float(cfg["satellite"]["aum_spike_flag"])
+        df["flag_outlier"] = df["zscore_in_class"] > z_th
+        df["flag_aum_spike"] = df["aum_spike_3m"] > a_th
+        df["flag_watchlist"] = df["watchlisted"]
+        df["manual_review"] = df[["flag_outlier", "flag_aum_spike", "flag_watchlist"]].any(axis=1)
+
+        df["score"] = _score(df, cfg["scoring"]) if len(df) else pd.Series(dtype=float)
+        if len(df) and side == "core" and "preferred_founder" in df:
+            df["score"] = (df["score"] + df["preferred_founder"].astype(float) * 0.05).round(4)
+        df = df.sort_values("score", ascending=False)
+        results[side] = df.reset_index(drop=True)
+
+    results["funnel"] = pd.DataFrame(funnel, columns=["side", "stage", "n_funds"])
+    return results

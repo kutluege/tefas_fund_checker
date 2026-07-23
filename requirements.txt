@@ -1,0 +1,9 @@
+pytefas
+evds
+duckdb
+pandas
+numpy
+pyyaml
+requests
+pypdf
+tabulate

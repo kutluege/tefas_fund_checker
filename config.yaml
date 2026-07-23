@@ -1,0 +1,98 @@
+# =============================================================================
+# FON-RADAR KONFIGÜRASYONU
+# Bu eşikler veri görülmeden DONDURULMUŞTUR (data snooping önlemi).
+# Değişiklik yapılacaksa gerekçesiyle birlikte git commit'inde belgelenmeli.
+# Dondurulma tarihi: 2026-07-23
+# =============================================================================
+
+db_path: "data/fonradar.duckdb"
+output_dir: "output"
+
+# --- Veri çekme ---
+ingest:
+  lookback_years: 5          # TEFAS yeni API pratik sınırı
+  fund_kinds: ["YAT", "BYF"] # Yatırım fonları + Borsa yatırım fonları
+  breakdown_frequency: "ME"  # Portföy dağılımı: ay sonları (backfill); güncellemede haftalık
+  request_sleep_sec: 1.0     # Nezaket beklemesi (rate-limit'e ek)
+
+# --- EVDS serileri ---
+evds:
+  api_key: ""                # evds2.tcmb.gov.tr üyeliğiyle alınan ücretsiz anahtar — BURAYA GİR
+  usdtry_series: "TP.DK.USD.A"
+  cpi_series: "TP.FG.J0"
+
+# --- Vergi (stopaj) ---
+tax:
+  default_rate: 0.175        # 09.07.2025 sonrası iktisaplar (10041 s. CK)
+  hisse_yogun_rate: 0.0      # Unvanında "HİSSE SENEDİ YOĞUN" olan TEFAS fonları
+  # Not: 27.03.2026 (11107 s. karar) sonrası TEFAS'ta işlem GÖRMEYEN hisse yoğun
+  # serbest fonlar %0 istisnasını kaybetti. Evrenimiz TEFAS-only olduğundan
+  # bu basitleştirme güvenli; yine de alım öncesi fon bazında teyit edilmeli.
+
+# --- Getiri/risk parametreleri ---
+metrics:
+  usd_risk_free: 0.045       # Sortino için yıllık USD risksiz getiri varsayımı
+  rolling_window_days: 365
+  min_window_count: 12       # En az 12 adet hareketli 12 aylık pencere (≈ 2 yıl veri)
+
+# --- ÇEKİRDEK (CORE) filtresi — dondurulmuş ---
+core:
+  allowed_classes: ["serbest_doviz", "eurobond", "kiymetli_maden", "yabanci_hisse"]
+  min_age_years: 3
+  min_aum_try: 1.0e+9
+  max_drawdown_usd: -0.15    # Dolar bazlı maks. düşüş bundan kötü olamaz
+  min_pct_positive_12m: 0.60 # Hareketli 12 aylık pencerelerin en az %60'ı pozitif
+  preferred_founders:        # Büyük banka PYŞ havuzu (skor bonusu, hard filtre değil)
+    - "ZİRAAT PORTFÖY"
+    - "AK PORTFÖY"
+    - "GARANTİ PORTFÖY"
+    - "İŞ PORTFÖY"
+    - "YAPI KREDİ PORTFÖY"
+    - "QNB PORTFÖY"
+
+# --- UYDU (SATELLITE) filtresi — dondurulmuş (kullanıcı kararları: 23.07.2026) ---
+satellite:
+  allowed_classes: ["hisse_yogun", "hisse", "serbest_hisse"]  # serbest hisse DAHİL (TEFAS şartıyla; evren zaten TEFAS-only)
+  min_age_years: 3           # Kullanıcı kararı: 3 yıl
+  min_aum_try: 3.0e+8
+  outlier_zscore_flag: 3.0   # Kategori içi 12 aylık getiri z-skoru > 3 → manuel kuyruk (elemez)
+  aum_spike_flag: 2.0        # 3 ayda (AUM büyümesi - fiyat büyümesi) > %200 → akım bayrağı
+
+# --- Kara liste ve izleme listesi (Katman 1 araştırması, Temmuz 2026) ---
+# Kaynak: SPK haftalık bültenleri 2024-2026; idari yaptırım/tedbir vakaları.
+# Kara liste = HARD EXCLUSION (uydu dahil hiçbir dilimde kullanılmaz).
+blacklist_founders:
+  - "TERA PORTFÖY"       # VSNMD piyasa bozucu işlem cezası (2025) + TLY izahname ihlali (2026)
+  - "PARDUS PORTFÖY"     # BDS fonu yatırım sınırlaması ihlali (2026 bülteni)
+  - "HEDEF PORTFÖY"      # LTS yöneticisi piyasa bozucu işlem cezası
+  - "INVEO PORTFÖY"      # İdari para cezası (2024/50 bülteni)
+  - "BEYLERBEYİ PORTFÖY" # 2 yıl işlem yasağı (2025/57 bülteni)
+watchlist_founders:      # Kesinleşmemiş iddia — elemez, bayraklar
+  - "BULLS PORTFÖY"
+
+# --- Skorlama ağırlıkları (toplam 1.0) ---
+scoring:
+  risk_adjusted: 0.30      # Sortino (net, USD)
+  consistency: 0.25        # pct_positive + p10 birleşimi
+  excess_vs_class: 0.15    # Kategori medyanına göre fazla getiri
+  drawdown: 0.15           # Maks. düşüş (az kötü = yüksek puan)
+  liquidity: 0.15          # AUM + yatırımcı sayısı (log ölçek)
+
+# --- Portföy kuralları (izleme raporu için) ---
+portfolio:
+  dd_budget_usd: -0.25       # Portföy geneli dolar düşüş bütçesi
+  satellite_band: [0.20, 0.35]  # Rebalancing bandı
+  holdings: []               # Alım yapınca doldur: [{code: "XXX", weight: 0.40, buy_date: "2026-08-01"}]
+
+# --- SPK bülten tarayıcı ---
+spk:
+  index_url: "https://spk.gov.tr/spk-bultenleri"
+  pdf_dir: "data/spk_bultenleri"
+  keywords:
+    - "idari para cezası"
+    - "işlem yasağı"
+    - "piyasa bozucu"
+    - "suç duyurusu"
+    - "tedbir"
+    - "portföy yönetimi"
+    - "serbest fon"
