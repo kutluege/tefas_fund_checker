@@ -22,6 +22,43 @@ import requests
 HEADERS = {"User-Agent": "Mozilla/5.0 (fon-radar; kisisel arastirma; dusuk hacim)"}
 
 
+def _fold(s: str) -> str:
+    """Türkçe'ye uygun, UZUNLUK KORUYAN küçük harf katlaması (eşleştirme için).
+
+    Python'un düz .lower()'ı 'İ' → 'i̇' (i + birleşik nokta) ürettiğinden
+    büyük harfli bülten metinlerinde ('İDARİ PARA CEZASI') anahtar kelime ve
+    isim eşleşmeleri sessizce kaçıyordu. Burada İ/I/ı/i tek 'i'de birleştirilir;
+    her adım 1:1 olduğundan m.start()/m.end() ofsetleri orijinal metinle hizalı
+    kalır (bağlam kesitleri doğru yerden alınır).
+    """
+    if not isinstance(s, str):
+        return ""
+    return s.replace("İ", "i").replace("I", "ı").lower().replace("ı", "i")
+
+
+def _scan_text(text: str, names: list[str], keywords: list[str]) -> list[tuple[str, str, str]]:
+    """Tek bülten metnini tarar; (isim, anahtar kelime, bağlam) listesi döner.
+
+    Kök TAM KELİME olarak aranır ('TERA' kökü 'terapi' içinde eşleşmez);
+    eşleşme çevresindeki ±500 karakterde ilk anahtar kelime not edilir.
+    """
+    hits: list[tuple[str, str, str]] = []
+    low = _fold(text)
+    kw_folded = [(k, _fold(k)) for k in keywords]
+    for name in names:
+        parts = str(name).split()
+        if not parts:
+            continue
+        root = _fold(parts[0])
+        pattern = r"(?<!\w)" + re.escape(root) + r"(?!\w)"
+        for m in re.finditer(pattern, low):
+            ctx = text[max(0, m.start() - 150): m.end() + 250].replace("\n", " ")
+            window = low[max(0, m.start() - 500): m.end() + 500]
+            kw_hit = next((k for k, kf in kw_folded if kf in window), "")
+            hits.append((name, kw_hit, ctx))
+    return hits
+
+
 def _find_pdf_links(index_url: str) -> list[str]:
     r = requests.get(index_url, headers=HEADERS, timeout=60)
     r.raise_for_status()
@@ -95,19 +132,19 @@ def scan_bulletins(con, cfg, extra_names: list[str] | None = None, max_new: int 
         text = _extract_text(fname)
         if not text:
             continue
-        low = text.lower()
-        for name in names:
-            root = name.split()[0].lower()
-            for m in re.finditer(re.escape(root), low):
-                ctx = text[max(0, m.start() - 150): m.end() + 250].replace("\n", " ")
-                kw_hit = next((k for k in keywords if k in low[max(0, m.start()-500): m.end()+500]), "")
-                con.execute(
-                    "INSERT INTO spk_hits VALUES (?, ?, ?, ?, ?)",
-                    [fname.name, name, kw_hit, ctx, datetime.now()],
-                )
-                new_hits += 1
+        # Sayaç BÜLTEN BAŞINA tutulur: kümülatif new_hits kullanılsaydı, önceki
+        # bir bültende eşleşme bulunduğunda sonraki eşleşmesiz bültenlere
+        # "boş tarandı" kaydı düşülmez, o bültenler her çalıştırmada yeniden
+        # taranırdı (ADIM 3 şüpheli bölge 2).
+        bulletin_hits = _scan_text(text, names, keywords)
+        for name, kw_hit, ctx in bulletin_hits:
+            con.execute(
+                "INSERT INTO spk_hits VALUES (?, ?, ?, ?, ?)",
+                [fname.name, name, kw_hit, ctx, datetime.now()],
+            )
+        new_hits += len(bulletin_hits)
         # İsim eşleşmesi olmasa bile "boş tarandı" kaydı — tekrar taramayı önler
-        if new_hits == 0:
+        if not bulletin_hits:
             con.execute(
                 "INSERT INTO spk_hits VALUES (?, '', '', '(eşleşme yok)', ?)",
                 [fname.name, datetime.now()],
