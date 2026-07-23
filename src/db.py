@@ -106,9 +106,16 @@ def connect(db_path: str) -> duckdb.DuckDBPyConnection:
 
 
 def upsert_df(con, table: str, df, key_cols: list[str]) -> int:
-    """DataFrame'i PK çakışmalarını güncelleyerek tabloya yazar."""
+    """DataFrame'i PK çakışmalarını güncelleyerek tabloya yazar.
+
+    Parti İÇİNDE tekrar eden anahtarlarda DuckDB'nin hangi satırı tutacağı
+    tanımsızdır (denemede İLK satır kalıyordu) — "güncelle" semantiğiyle
+    tutarlı olsun diye önce key_cols üzerinden ayıklanır: SON satır kazanır.
+    """
     if df is None or len(df) == 0:
         return 0
+    if key_cols:
+        df = df.drop_duplicates(subset=key_cols, keep="last")
     con.register("_tmp_df", df)
     cols = ", ".join(df.columns)
     con.execute(
