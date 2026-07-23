@@ -39,12 +39,14 @@ CREATE TABLE IF NOT EXISTS funds_breakdown (
 
 CREATE TABLE IF NOT EXISTS fx (
     date DATE PRIMARY KEY,
-    usdtry DOUBLE
+    usdtry DOUBLE,
+    pulled_at TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS cpi (
     date DATE PRIMARY KEY,
-    tufe DOUBLE
+    tufe DOUBLE,
+    pulled_at TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS universe_snapshots (
@@ -102,6 +104,10 @@ def connect(db_path: str) -> duckdb.DuckDBPyConnection:
     pathlib.Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     con = duckdb.connect(db_path)
     con.execute(SCHEMA)
+    # Göç: pulled_at damgası sonradan eklendi (#18 "tüm ham çekimler damgalı");
+    # CREATE TABLE IF NOT EXISTS mevcut veritabanlarına kolon eklemez.
+    con.execute("ALTER TABLE fx ADD COLUMN IF NOT EXISTS pulled_at TIMESTAMP")
+    con.execute("ALTER TABLE cpi ADD COLUMN IF NOT EXISTS pulled_at TIMESTAMP")
     return con
 
 

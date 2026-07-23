@@ -6,7 +6,7 @@ Hafta sonu/tatil günleri kur boş döner; metrik motoru forward-fill yapar.
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pandas as pd
 
@@ -48,7 +48,9 @@ def _tidy(raw: pd.DataFrame, series_code: str, value_name: str) -> pd.DataFrame:
         "date": pd.to_datetime(raw[dcol], dayfirst=True, errors="coerce").dt.date,
         value_name: pd.to_numeric(raw[scol], errors="coerce"),
     })
-    return out.dropna(subset=["date", value_name])
+    out = out.dropna(subset=["date", value_name])
+    out["pulled_at"] = datetime.now()  # ham çekim damgası (#18)
+    return out
 
 
 def ingest_fx_cpi(con, cfg, start: date | None = None) -> None:

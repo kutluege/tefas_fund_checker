@@ -60,6 +60,24 @@ def test_karisik_tipli_tarih_kolonu(tmp_path):
     con.close()
 
 
+def test_eski_semadaki_fx_cpi_goc_eder(tmp_path):
+    """pulled_at'siz eski veritabanı connect() ile açılınca kolon eklenmeli (#18)."""
+    import duckdb
+
+    path = str(tmp_path / "old.duckdb")
+    old = duckdb.connect(path)
+    old.execute("CREATE TABLE fx (date DATE PRIMARY KEY, usdtry DOUBLE)")
+    old.execute("CREATE TABLE cpi (date DATE PRIMARY KEY, tufe DOUBLE)")
+    old.execute("INSERT INTO fx VALUES (DATE '2026-07-01', 41.0)")
+    old.close()
+
+    con = db.connect(path)
+    cols = {r[0] for r in con.execute("DESCRIBE fx").fetchall()}
+    assert "pulled_at" in cols, "mevcut DB'ye pulled_at göçü uygulanmalı"
+    assert con.execute("SELECT count(*) FROM fx").fetchone()[0] == 1, "veri korunmalı"
+    con.close()
+
+
 def test_bos_ve_none_df(tmp_path):
     con = _con(tmp_path)
     assert db.upsert_df(con, "fx", None, ["date"]) == 0

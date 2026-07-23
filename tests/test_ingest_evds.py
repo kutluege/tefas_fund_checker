@@ -57,6 +57,10 @@ def test_kolon_adiyla_secim(tmp_path, monkeypatch):
     assert fx == {date(2026, 7, 1): 41.20, date(2026, 7, 2): 41.55}
     cpi = con.execute("SELECT date, tufe FROM cpi ORDER BY date").fetchall()
     assert [r[1] for r in cpi] == [3050.4, 3121.9]
+    stamps = con.execute(
+        "SELECT count(*) FROM fx WHERE pulled_at IS NULL"
+    ).fetchone()[0]
+    assert stamps == 0, "ham çekimler pulled_at damgalı olmalı (#18)"
     con.close()
 
 
