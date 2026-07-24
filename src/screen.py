@@ -52,13 +52,38 @@ def _score(df: pd.DataFrame, w: dict) -> pd.Series:
     ).round(4)
 
 
+SCORE_KEYS = ("risk_adjusted", "consistency", "excess_vs_class", "drawdown", "liquidity")
+
+
+def _check_weights(cfg) -> None:
+    """Skor ağırlıkları config'ten okunur ve toplamı 1.0 OLMALIDIR (#13).
+
+    Bu bir eşik değişikliği değil, dondurulmuş metodolojinin korumasıdır:
+    config elle bozulursa skor sessizce çarpık üretilmesin, açık hatayla dursun.
+    """
+    w = cfg.get("scoring") or {}
+    missing = [k for k in SCORE_KEYS if k not in w]
+    if missing:
+        raise SystemExit(f"config.scoring eksik ağırlık(lar): {missing}")
+    total = sum(float(w[k]) for k in SCORE_KEYS)
+    if abs(total - 1.0) > 1e-6:
+        raise SystemExit(
+            f"config.scoring ağırlıkları 1.0 etmiyor (toplam {total:.4f}) — "
+            "dondurulmuş skorlama sözleşmesi ihlali; config.yaml'ı düzeltin."
+        )
+
+
 def run_screens(metrics: pd.DataFrame, cfg) -> dict:
+    _check_weights(cfg)
     funnel = []
     bl = cfg.get("blacklist_founders", [])
     wl = cfg.get("watchlist_founders", [])
     m = metrics.copy()
-    m["blacklisted"] = m["founder"].apply(lambda f: _blacklisted(f, bl))
-    m["watchlisted"] = m["founder"].apply(lambda f: _blacklisted(f, wl))
+    # astype(bool) şart: 0 satırlı çerçevede apply() object dtype döndürür ve
+    # pandas bunu boolean maske yerine kolon seçici sayar → tüm kolonlar düşer,
+    # sonraki filtreler KeyError ile çöker (#15 boş küme dayanıklılığı).
+    m["blacklisted"] = m["founder"].apply(lambda f: _blacklisted(f, bl)).astype(bool)
+    m["watchlisted"] = m["founder"].apply(lambda f: _blacklisted(f, wl)).astype(bool)
 
     results = {}
     for side in ("core", "satellite"):
@@ -88,7 +113,9 @@ def run_screens(metrics: pd.DataFrame, cfg) -> dict:
             df = df[df["r12_pct_positive"] >= float(c["min_pct_positive_12m"])]
             funnel.append((side, "pozitif pencere oranı", len(df)))
             pref = c.get("preferred_founders", [])
-            df["preferred_founder"] = df["founder"].apply(lambda f: _blacklisted(f, pref))
+            df["preferred_founder"] = df["founder"].apply(
+                lambda f: _blacklisted(f, pref)
+            ).astype(bool)
 
         # Bayraklar (uydu odaklı ama her iki tarafta raporlanır)
         z_th = float(cfg["satellite"]["outlier_zscore_flag"])
