@@ -39,6 +39,8 @@ Aylık rutin: ayda bir `python run_pipeline.py all` → `output/rapor_YYYYMM.md`
 - `output/rapor_YYYYMM.md` — huni, kısa listeler, bayraklar, SPK eşleşmeleri,
   portföy tetikleyicileri
 - `output/kisa_liste_cekirdek.csv`, `output/kisa_liste_uydu.csv`, `output/huni.csv`
+- `output/fiyatlar_kisa_liste.csv` — `python tools/export_shortlist_prices.py` ile
+  (kısa listedeki fonların TL fiyat + USD/TRY serileri; analiz ortağına yüklenir)
 - `data/fonradar.duckdb` — tüm ham veri (tarih damgalı)
 
 ## Tasarım kararları (dondurulmuş — 23.07.2026)
@@ -84,6 +86,8 @@ fon-radar/
 ├── config.yaml          # Dondurulmuş eşikler, kara liste, portföy kuralları
 ├── run_pipeline.py      # CLI
 ├── requirements.txt
+├── SONRAKI_ADIMLAR.md   # Teknik olmayan kullanıcı için sıralı kılavuz
+├── VERIFICATION.md      # v1 doğrulama denetimi raporu (kontrol listesi + kanıtlar)
 ├── src/
 │   ├── db.py            # DuckDB şema
 │   ├── classify.py      # Fon türü + kurucu PYŞ + stopaj sınıflandırması
@@ -93,7 +97,13 @@ fon-radar/
 │   ├── screen.py        # Filtreler + skorlama + huni
 │   ├── redflags.py      # SPK bülten tarayıcı
 │   └── report.py        # Aylık Markdown rapor
-├── tests/smoke_test.py  # Sentetik veriyle uçtan uca doğrulama (ağ gerektirmez)
+├── tools/
+│   └── export_shortlist_prices.py  # Kısa liste fiyat serilerini CSV'ye aktarır
+├── tests/
+│   ├── smoke_test.py    # Sentetik veriyle uçtan uca doğrulama (ağ gerektirmez)
+│   └── test_*.py        # Birim testleri (pytest; tümü ağ gerektirmez)
 ├── data/                # DuckDB + SPK PDF önbelleği (git'e koyma)
 └── output/              # Raporlar ve CSV'ler
 ```
+
+Testleri çalıştırma: `python tests/smoke_test.py` ve `pytest tests/`
